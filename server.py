@@ -45,8 +45,7 @@ async def guard(request: Request, call_next):
     # Blocks other websites from driving this server
     if request.headers.get("host") not in ("127.0.0.1:8000", "localhost:8000"):
         return JSONResponse({"detail": "Bad host"}, 403)
-    if request.url.path != "/" and request.headers.get("x-token") != TOKEN:
-        return JSONResponse({"detail": "Reload the page"}, 403)
+    
     try: return await call_next(request)
     except Exception as e: return JSONResponse({"detail": str(e)}, 500)
 
