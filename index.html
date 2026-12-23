@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus Core</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#020617;color:#e2e8f0;font:14px Cairo,Tahoma,sans-serif}
+header,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px;padding:8px}
+section{border:1px solid #ffffff1a;border-radius:12px;background:#0f172a80;padding:8px;min-width:0}
+button,input,textarea,select{font:inherit;color:inherit;background:#0f172a;border:1px solid #ffffff1a;border-radius:8px;padding:6px 10px}
+button{cursor:pointer;border-color:#10b98166} button:disabled{opacity:.4}
+textarea{width:100%} #chat{height:52vh;overflow:auto}
+pre,.msg{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #ffffff1a;border-radius:8px;padding:8px}
+pre{max-height:45vh;overflow:auto;direction:ltr;text-align:left}
+#chat .msg{margin:0 0 14px}
+iframe{width:100%;height:220px;background:#fff;border:0}
+</style>
+</head>
+<body>
+<header><b style="color:#10b981">◆ Nexus Core</b><button id="lang">🌐 EN</button><button id="keys" data-ar="🔑 المفاتيح" data-en="🔑 API Keys"></button><button id="auto"></button><span id="badge"></span></header>
+<main>
+<section>
+<div id="chat"></div>
+<textarea id="input" rows="3" dir="auto"></textarea>
+<div class="row">
+<button data-go="/chat" data-ar="إرسال" data-en="Send"></button>
+<button data-go="/search" data-ar="🔎 بحث سريع" data-en="🔎 Fast search"></button>
+<button data-go="/plugins/build" data-ar="🧩 بناء ميزة" data-en="🧩 Build feature"></button>
+<select id="target"><option>index.html</option><option>server.py</option></select>
+<button data-go="/self-upgrade" data-ar="🧬 ترقية" data-en="🧬 Self-upgrade"></button>
+<button id="rollback" data-ar="↩ تراجع / إصلاح" data-en="↩ Rollback / Fix"></button>
+</div>
+</section>
+<section>
+<h3 data-ar="الميزات" data-en="Plugins & Features"></h3><div id="plugins" class="row"></div>
+<h3 data-ar="محرر الأكواد (workspace)" data-en="Code Canvas (workspace)"></h3>
+<input id="name" dir="ltr" value="page.html">
+<button id="open" data-ar="فتح" data-en="Open"></button> <button id="save" data-ar="حفظ" data-en="Save"></button> <button id="view" data-ar="معاينة" data-en="Preview"></button>
+<textarea id="code" rows="9" dir="ltr"></textarea>
+<iframe id="frame" sandbox="allow-scripts" hidden></iframe>
+<button id="memToggle" aria-expanded="false" aria-controls="memPanel" data-ar="🧠 بنك الذاكرة" data-en="🧠 Memory Bank"></button>
+<div id="memPanel" hidden style="margin-top:8px">
+<input id="fact" dir="auto"> <button id="add">+</button><div id="memory" style="max-height:200px;overflow:auto"></div>
+</div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const TOKEN = "__TOKEN__";
+let en = false, auto = true;
+const L = (ar, eng) => en ? eng : ar;
+const store = { get: k => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+async function api(path, body) {
+  const headers = { "x-token": TOKEN, "x-auto": auto ? "1" : "0", "content-type": "application/json" };
+  for (const k of ["gemini", "groq", "tavily"]) if (store.get(k)) headers["x-" + k] = store.get(k);
+  const r = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.detail || r.status);
+  return d;
+}
+function el(tag, text, click) { const e = document.createElement(tag); e.textContent = text; if (click) e.onclick = click; return e; }
+function say(text) { const m = el("div", text); m.className = "msg"; m.dir = "auto"; $("chat").append(m); m.scrollIntoView({ block: "nearest" }); }
+async function safe(fn) { try { await fn(); } catch (e) { say("⚠️ " + e.message); } }
+
+async function show(d) {
+  if (d.answer) say(d.answer);
+  if (d.provider) $("badge").textContent = "● " + d.provider;
+  for (const a of d.actions || []) {
+    const box = el("div", ""); box.className = "msg";
+    if (a.blocked) { box.textContent = L("⛔ أمر خطير تم حظره: ", "⛔ Blocked dangerous command: ") + a.preview; $("chat").append(box); continue; }
+    const ok = el("button", L("✔ موافقة وتنفيذ", a.kind === "command" ? "✔ Approve & Run System Command" : "✔ Approve"), () => safe(run));
+    async function run() {
+      ok.disabled = true;
+      await show(await api("/approve", { id: a.id }));
+      await refresh();
+    }
+    box.append(el("b", L("راجع قبل الموافقة: ", "Review before approving: ") + a.kind), el("pre", a.preview), ok, el("button", "✖", () => box.remove()));
+    // Check the page's JavaScript before it can be saved
+    if (a.kind === "upgrade" && a.preview.toLowerCase().startsWith("<!doctype")) {
+      try { new DOMParser().parseFromString(a.preview, "text/html").querySelectorAll("script").forEach(s => new Function(s.textContent)); }
+      catch (e) { ok.disabled = true; box.append(" JavaScript: " + e.message); }
+    }
+    $("chat").append(box);
+    if (auto && a.auto && !ok.disabled) await safe(run);
+  }
+}
+
+async function refresh() {
+  $("plugins").replaceChildren(...(await api("/plugins")).map(name => el("button", "🧩 " + name, () => safe(async () => {
+    await show(await api("/plugins/run", { name, text: $("input").value }));
+  }))));
+  $("memory").replaceChildren(...(await api("/memory")).map(([id, kind, text]) => {
+    const row = el("div", "[" + kind + "] " + text + " "); row.className = "msg"; row.dir = "auto";
+    row.append(el("button", "✕", () => safe(async () => { await api("/memory", { delete: id }); await refresh(); })));
+    return row;
+  }));
+}
+
+function paint() {
+  document.documentElement.lang = L("ar", "en"); document.documentElement.dir = L("rtl", "ltr");
+  document.querySelectorAll("[data-ar]").forEach(e => e.textContent = L(e.dataset.ar, e.dataset.en));
+  $("lang").textContent = L("🌐 EN", "🌐 عربي");
+  $("auto").textContent = L("⚡ وضع الصلاحية الكاملة (Auto-Approve: ", "⚡ Full access (Auto-Approve: ") + (auto ? "ON)" : "OFF)");
+  $("auto").setAttribute("aria-pressed", auto);
+  $("auto").style.background = auto ? "#065f46" : "";
+  $("input").placeholder = L("اكتب طلبك", "Type your request");
+}
+
+document.querySelectorAll("[data-go]").forEach(b => b.onclick = async () => {
+  const text = $("input").value.trim();
+  if (!text) return;
+  $("input").value = "";
+  b.disabled = true; say("› " + text); $("badge").textContent = "…";
+  await safe(async () => { await show(await api(b.dataset.go, { text, file: $("target").value })); await refresh(); });
+  b.disabled = false;
+});
+$("memToggle").onclick = () => {
+  $("memPanel").hidden = !$("memPanel").hidden;
+  $("memToggle").setAttribute("aria-expanded", !$("memPanel").hidden);
+};
+$("auto").onclick = () => { auto = !auto; store.set("auto", auto ? "1" : "0"); paint(); };
+$("lang").onclick = () => { en = !en; paint(); };
+$("keys").onclick = () => {
+  for (const k of ["gemini", "groq", "tavily"]) {
+    const v = prompt(k + " API key", store.get(k));
+    if (v !== null) store.set(k, v.trim());
+  }
+};
+$("rollback").onclick = () => safe(async () => { show(await api("/rollback", { file: $("target").value })); });
+$("open").onclick = () => safe(async () => { $("code").value = (await api("/file", { name: $("name").value })).content; });
+$("save").onclick = () => safe(async () => { await api("/file", { name: $("name").value, content: $("code").value }); say(L("تم الحفظ", "Saved")); });
+$("view").onclick = () => { $("frame").hidden = false; $("frame").srcdoc = $("code").value; };
+$("add").onclick = () => safe(async () => { if ($("fact").value.trim()) await api("/memory", { text: $("fact").value }); $("fact").value = ""; await refresh(); });
+auto = store.get("auto") !== "0";
+paint(); safe(refresh);
+</script>
+</body>
+</html>
